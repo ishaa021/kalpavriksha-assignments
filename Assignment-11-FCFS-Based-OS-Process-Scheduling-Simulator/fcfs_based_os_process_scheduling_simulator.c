@@ -2,16 +2,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
-#define READY 0
-#define RUNNING 1
-#define WAITING 2
-#define TERMINATED 3
+#include <errno.h>
+#include <limits.h>
 
 #define TABLE_SIZE 1009
+#define MAX_PROCESSES 10000
+#define MAX_KILL_EVENTS 10000
 
 int system_time = 0;
 int process_count = 0;
+
+typedef enum
+{
+    READY,
+    RUNNING,
+    WAITING,
+    TERMINATED
+} ProcessState;
 
 struct Process
 {
@@ -27,7 +34,7 @@ struct Process
     int waiting_time;
     int executed_time;
     int io_completed;
-    int state;
+    ProcessState state;
     int killed;
 
     struct Process *next;
@@ -57,6 +64,33 @@ struct KillEvent
     int kill_time;
     int applied;
 };
+
+int parseInt(char str[], int *value)
+{
+    char *end;
+    long num;
+
+    errno = 0;
+    num = strtol(str, &end, 10);
+
+    if (str == end || *end != '\0' ||
+        errno == ERANGE ||
+        num < INT_MIN || num > INT_MAX)
+    {
+        return 0;
+    }
+
+    *value = (int)num;
+    return 1;
+}
+
+
+void clearInputBuffer()
+{
+    int ch;
+
+    while ((ch = getchar()) != '\n' && ch != EOF);
+}
 
 void initializeQueue(struct Queue *q)
 {
@@ -168,7 +202,8 @@ struct Process* searchProcess(struct HashMap *map, int pid)
 int insertProcess(struct HashMap *map, struct Process *p)
 {
     int index = hashFunction(p->pid);
-    struct HashNode *newNode = (struct HashNode*)malloc(sizeof(struct HashNode));
+
+    struct HashNode *newNode =(struct HashNode*)malloc(sizeof(struct HashNode));
 
     if (newNode == NULL)
     {
@@ -211,7 +246,7 @@ void removeFromHashMap(struct HashMap *map, int pid)
     }
 }
 
-void createProcess( struct HashMap *map, struct Queue *readyQueue, char name[], int pid, int burst, int io_start, int io_duration)
+void createProcess(struct HashMap *map, struct Queue *readyQueue, char name[], int pid, int burst, int io_start, int io_duration)
 {
     if (searchProcess(map, pid) != NULL)
     {
@@ -248,55 +283,101 @@ void createProcess( struct HashMap *map, struct Queue *readyQueue, char name[], 
         free(newProcess);
         return;
     }
-
     enqueue(readyQueue, newProcess);
     process_count++;
-
     printf("Process %s (PID: %d) created successfully!\n",
            name, pid);
 }
 
-void inputProcesses( struct HashMap *map, struct Queue *readyQueue)
+int inputProcesses( struct HashMap *map, struct Queue *readyQueue)
 {
+    char input[20];
     int n;
 
     printf("Enter number of processes: ");
-    scanf("%d", &n);
+
+    while (1)
+    {
+        if (scanf("%19s", input) != 1)
+        {
+            printf("Input error!\n");
+            return 0;
+        }
+
+        if (parseInt(input, &n) &&
+            n > 0 && n <= MAX_PROCESSES)
+        {
+            break;
+        }
+
+        printf("Invalid number of processes! Enter again: ");
+    }
+
+    clearInputBuffer();
 
     for (int i = 0; i < n; i++)
     {
         char name[100];
+        char pidInput[20];
+        char burstInput[20];
         char io_start[20];
         char io_duration[20];
 
         int pid, burst;
-
-        printf("\nEnter process details:\n");
-
-        scanf("%99s %d %d %19s %19s", name, &pid, &burst, io_start, io_duration);
-
         int start = -1;
         int duration = 0;
 
-        if (strcmp(io_start, "-") != 0)
+        printf("\nEnter process details:\n");
+
+        int result = scanf("%99s %19s %19s %19s %19s", name, pidInput, burstInput, io_start, io_duration);
+
+        if (result != 5)
         {
-            start = atoi(io_start);
-            duration = atoi(io_duration);
+            printf("Invalid input! Please enter all five fields.\n");
+            clearInputBuffer();
+            i--;
+            continue;
         }
 
-        if (pid <= 0 || burst <= 0 ||
-            start < -1 || start >= burst ||
-            duration < 0 ||
-            (start == -1 && duration != 0) ||
-            (start >= 0 && duration <= 0))
+        clearInputBuffer();
+
+        if (!parseInt(pidInput, &pid) || !parseInt(burstInput, &burst))
+        {
+            printf("Invalid PID or burst time!\n");
+            i--;
+            continue;
+        }
+
+        if (strcmp(io_start, "-") != 0)
+        {
+            if (!parseInt(io_start, &start) || !parseInt(io_duration, &duration))
+            {
+                printf("Invalid I/O values!\n");
+                i--;
+                continue;
+            }
+        }
+        else
+        {
+            if (!parseInt(io_duration, &duration))
+            {
+                printf("Invalid I/O duration!\n");
+                i--;
+                continue;
+            }
+        }
+
+        if (pid <= 0 || burst <= 0 || start < -1 || start >= burst || duration < 0 || (start == -1 && duration != 0) || (start >= 0 && duration <= 0))
         {
             printf("Invalid process details!\n");
             i--;
             continue;
         }
 
-        createProcess(map, readyQueue, name, pid, burst, start, duration);
+        createProcess(map, readyQueue, name, pid, burst,  start, duration);
     }
+
+    return 1;
 }
 
 void moveToWaiting(struct Queue *waitingQueue, struct Process *p)
@@ -367,8 +448,7 @@ void terminateProcess( struct Process *p, struct Queue *terminatedQueue)
 
     enqueue(terminatedQueue, p);
 
-    printf("Time %d: Process %s completed execution\n",
-           system_time, p->name);
+    printf("Time %d: Process %s completed execution\n", system_time, p->name);
 }
 
 void applyKillEvents(struct KillEvent events[], int killCount, struct HashMap *map, struct Queue *readyQueue, struct Queue *waitingQueue, struct Queue *terminatedQueue, struct Process **running)
@@ -548,9 +628,9 @@ void destroyHashMap(struct HashMap *map)
     }
 }
 
-void freeTerminatedProcesses(struct Queue *terminatedQueue)
+void freeProcessQueue(struct Queue *queue)
 {
-    struct Process *temp = terminatedQueue->front;
+    struct Process *temp = queue->front;
 
     while (temp != NULL)
     {
@@ -560,8 +640,13 @@ void freeTerminatedProcesses(struct Queue *terminatedQueue)
         temp = next;
     }
 
-    terminatedQueue->front = NULL;
-    terminatedQueue->rear = NULL;
+    queue->front = NULL;
+    queue->rear = NULL;
+}
+
+void freeTerminatedProcesses(struct Queue *terminatedQueue)
+{
+    freeProcessQueue(terminatedQueue);
 }
 
 int main()
@@ -571,42 +656,92 @@ int main()
     struct Queue terminatedQueue;
 
     struct HashMap processMap;
-
+    struct KillEvent *events = NULL;
+    
     initializeQueue(&readyQueue);
     initializeQueue(&waitingQueue);
     initializeQueue(&terminatedQueue);
 
     initializeHashMap(&processMap);
-
-    inputProcesses(&processMap, &readyQueue);
+    
+    if (!inputProcesses(&processMap, &readyQueue))
+    {
+        goto cleanup;
+    }
 
     int killCount;
+    char killCountInput[20];
 
     printf("\nEnter number of kill events: ");
-    scanf("%d", &killCount);
 
-    struct KillEvent *events = NULL;
+    if (scanf("%19s", killCountInput) != 1 || !parseInt(killCountInput, &killCount) || killCount < 0 || killCount > MAX_KILL_EVENTS)
+    {
+        printf("Invalid kill event count!\n");
+        goto cleanup;
+    }
+
+    clearInputBuffer();
 
     if (killCount > 0)
     {
-        events = (struct KillEvent*)malloc(
-            killCount * sizeof(struct KillEvent));
+        events = (struct KillEvent*)malloc((size_t)killCount * sizeof(struct KillEvent));
 
         if (events == NULL)
         {
             printf("Memory allocation failed!\n");
-
-            destroyHashMap(&processMap);
-            freeTerminatedProcesses(&terminatedQueue);
-
-            return 1;
+            goto cleanup;
         }
 
         for (int i = 0; i < killCount; i++)
         {
             char command[20];
+            char pidInput[20];
+            char killTimeInput[20];
 
-            scanf("%19s %d %d", command, &events[i].pid, &events[i].kill_time);
+            printf("Enter kill event (KILL PID kill_time): ");
+
+            int result = scanf("%19s %19s %19s", command, pidInput, killTimeInput );
+
+            if (result != 3)
+            {
+                printf("Invalid kill event input!\n");
+                clearInputBuffer();
+                i--;
+                continue;
+            }
+
+            clearInputBuffer();
+
+            if (strcmp(command, "KILL") != 0)
+            {
+                printf("Invalid command! Use KILL.\n");
+                i--;
+                continue;
+            }
+
+            if (!parseInt(pidInput, &events[i].pid) ||
+                !parseInt(killTimeInput, &events[i].kill_time))
+            {
+                printf("Invalid PID or kill time!\n");
+                i--;
+                continue;
+            }
+
+            if (events[i].pid <= 0 ||
+                events[i].kill_time < 0)
+            {
+                printf("PID must be positive and kill time cannot be negative!\n");
+                i--;
+                continue;
+            }
+
+            if (searchProcess(&processMap, events[i].pid) == NULL)
+            {
+                printf("Invalid PID! Process does not exist.\n");
+                i--;
+                continue;
+            }
+
             events[i].applied = 0;
         }
     }
@@ -615,7 +750,13 @@ int main()
 
     displayResults(&terminatedQueue);
     free(events);
+    goto cleanup_success;
+    cleanup:
+    free(events);
+    cleanup_success:
     destroyHashMap(&processMap);
+    freeProcessQueue(&readyQueue);
+    freeProcessQueue(&waitingQueue);
     freeTerminatedProcesses(&terminatedQueue);
 
     return 0;
