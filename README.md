@@ -56,6 +56,33 @@ Each user has a unique ID, name and age. The program supports:
 
 User records are stored in a text file named `users.txt`.
 
+### Assignment 11 – FCFS-Based OS Process Scheduling Simulator
+
+A simulation of a simplified Operating System process scheduler implemented in C using Queues and HashMap.
+
+Features:
+
+- FCFS (First Come First Serve) CPU scheduling.
+- Process creation and termination.
+- Process Control Block (PCB) management using HashMap.
+- Ready, Waiting, and Terminated queues.
+- I/O blocking and I/O completion handling.
+- Process killing during execution.
+- CPU burst and I/O burst simulation.
+- Runtime process inspection.
+- Execution timeline and event logging.
+- Simulation of CPU time and I/O time.
+
+Concepts Used:
+
+- Structures and Pointers
+- Queues and Linked Lists
+- HashMap
+- Dynamic Memory Allocation
+- FCFS Scheduling
+- Operating System Process Management
+- CPU and I/O Scheduling
+
 ## How to Compile and Run
 
 ```bash
