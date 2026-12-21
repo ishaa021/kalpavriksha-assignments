@@ -56,6 +56,18 @@ Each user has a unique ID, name and age. The program supports:
 
 User records are stored in a text file named `users.txt`.
 
+### Assignment 12 – Producer–Consumer Problem
+
+A multi-threaded Producer–Consumer implementation in C using POSIX threads and a bounded circular buffer.
+
+The program uses:
+
+- Multiple producer and consumer threads
+- Mutex locks for synchronization
+- Condition variables to handle full and empty buffer conditions
+- Circular buffer for storing and transferring elements
+- Calculates the total number of consumed elements and their sum
+
 ## How to Compile and Run
 
 ```bash
